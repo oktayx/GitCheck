@@ -83,6 +83,14 @@ body{font-family:Segoe UI,Tahoma,Geneva,Verdana,sans-serif;background:#0d1117;co
 .btn-secondary{background:#21262d;border-color:#30363d;color:#c9d1d9}
 .btn-secondary:hover{background:#30363d}
 .btn-sm{padding:4px 10px;font-size:12px}
+.filter-bar{padding:10px 24px;background:#161b22;border-bottom:1px solid #30363d;display:none;align-items:center;gap:8px;flex-wrap:wrap}
+.filter-bar.visible{display:flex}
+.filter-bar .filter-group{display:flex;align-items:center;gap:6px}
+.filter-bar .filter-label{font-size:12px;color:#8b949e;text-transform:uppercase;letter-spacing:.3px;font-weight:600;white-space:nowrap}
+.filter-btn{padding:4px 10px;border:1px solid #30363d;border-radius:12px;background:#0d1117;color:#8b949e;font-size:12px;cursor:pointer;transition:all .15s ease;white-space:nowrap}
+.filter-btn:hover{border-color:#58a6ff;color:#c9d1d9}
+.filter-btn.active{background:#1f6feb33;border-color:#58a6ff;color:#58a6ff}
+.filter-count{margin-left:auto;font-size:12px;color:#8b949e}
 .container{padding:24px;max-width:1400px;margin:0 auto}
 .empty-state{text-align:center;padding:80px 20px;color:#8b949e}
 .empty-state .icon{font-size:48px;margin-bottom:16px}
@@ -127,6 +135,26 @@ tr:hover{background:#1c2128}
   </div>
 </div>
 <div class="status-bar" id="statusBar"></div>
+<div class="filter-bar" id="filterBar">
+  <div class="filter-group">
+    <span class="filter-label">Repo</span>
+    <button class="filter-btn active" data-filter="repo" data-value="all" onclick="setFilter('repo','all')">All</button>
+    <button class="filter-btn" data-filter="repo" data-value="only" onclick="setFilter('repo','only')">Git Only</button>
+  </div>
+  <div class="filter-group">
+    <span class="filter-label">Status</span>
+    <button class="filter-btn active" data-filter="status" data-value="all" onclick="setFilter('status','all')">All</button>
+    <button class="filter-btn" data-filter="status" data-value="clean" onclick="setFilter('status','clean')">Clean</button>
+    <button class="filter-btn" data-filter="status" data-value="dirty" onclick="setFilter('status','dirty')">Dirty</button>
+  </div>
+  <div class="filter-group">
+    <span class="filter-label">Remote</span>
+    <button class="filter-btn active" data-filter="remote" data-value="all" onclick="setFilter('remote','all')">All</button>
+    <button class="filter-btn" data-filter="remote" data-value="has" onclick="setFilter('remote','has')">Has Remote</button>
+    <button class="filter-btn" data-filter="remote" data-value="none" onclick="setFilter('remote','none')">No Remote</button>
+  </div>
+  <span class="filter-count" id="filterCount"></span>
+</div>
 <div class="container">
   <div class="empty-state" id="emptyState">
     <div class="icon">&#128193;</div>
@@ -162,6 +190,33 @@ tr:hover{background:#1c2128}
 <div class="toast" id="toast"></div>
 <script>
 let repos = [];
+let filters = { repo: 'all', status: 'all', remote: 'all' };
+
+function setFilter(group, value) {
+  filters[group] = value;
+  document.querySelectorAll('[data-filter="' + group + '"]').forEach(b => {
+    b.classList.toggle('active', b.dataset.value === value);
+  });
+  renderTable();
+}
+
+function getFilteredRepos() {
+  return repos.filter(r => {
+    if (filters.repo === 'only' && !r.isGitRepo) return false;
+    if (filters.status !== 'all') {
+      if (!r.isGitRepo) return false;
+      if (filters.status === 'clean' && r.isDirty) return false;
+      if (filters.status === 'dirty' && !r.isDirty) return false;
+    }
+    if (filters.remote !== 'all') {
+      if (!r.isGitRepo) return false;
+      const hasRemote = r.remotes && Object.keys(r.remotes).length > 0;
+      if (filters.remote === 'has' && !hasRemote) return false;
+      if (filters.remote === 'none' && hasRemote) return false;
+    }
+    return true;
+  });
+}
 
 function showToast(msg, type) {
   const t = document.getElementById('toast');
@@ -213,6 +268,17 @@ function renderTable() {
   const empty = document.getElementById('emptyState');
   const area = document.getElementById('resultsArea');
   const body = document.getElementById('resultsBody');
+  const filterBar = document.getElementById('filterBar');
+  const filterCount = document.getElementById('filterCount');
+  const filtered = getFilteredRepos();
+  filterBar.classList.toggle('visible', repos.length > 0);
+  filterCount.textContent = filtered.length + ' / ' + repos.length + ' shown';
+  if (filtered.length === 0 && repos.length > 0) {
+    empty.style.display = 'none';
+    area.style.display = 'block';
+    body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#8b949e;padding:40px">No repositories match the current filters</td></tr>';
+    return;
+  }
   if (repos.length === 0) {
     empty.style.display = 'block';
     area.style.display = 'none';
@@ -220,7 +286,7 @@ function renderTable() {
   }
   empty.style.display = 'none';
   area.style.display = 'block';
-  body.innerHTML = repos.map(r => {
+  body.innerHTML = filtered.map(r => {
     let statusBadge = '<span class="badge badge-nongit">Not a repo</span>';
     if (r.isGitRepo) {
       statusBadge = r.isDirty

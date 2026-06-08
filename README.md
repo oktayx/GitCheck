@@ -9,6 +9,10 @@ A lightweight single-file web app that scans a folder for git repositories and d
 - Scan any top-level folder for git repositories (1 level deep)
 - View branch name, remote URL, and dirty/clean status for each repo
 - Actions per repo: Open in file manager, Git Fetch, Git Pull, View detailed status
+- Filter bar to quickly narrow down results:
+  - **Repo** — show all folders or git repos only
+  - **Status** — filter by clean / dirty working tree
+  - **Remote** — filter by has remote / no remote
 - Dark theme UI with toast notifications and modal dialogs
 - On-demand refresh via Scan button
 
