@@ -18,24 +18,63 @@ A lightweight single-file web app that scans a folder for git repositories and d
 
 ## Requirements
 
-- Windows with PowerShell 5.1+ or PowerShell 7+ (cross-platform)
+### Common (all platforms)
+- PowerShell 7+ (`pwsh`) — the cross-platform PowerShell
 - Git installed and available on PATH
+
+### Windows
+- Windows 10/11 with PowerShell 5.1+ (Windows PowerShell) **or** PowerShell 7+ (`pwsh`)
+
+### macOS
+- macOS with PowerShell 7+ (`pwsh`). Install with Homebrew (it is a
+  **formula**, not a cask):
+  ```bash
+  brew install powershell
+  brew install git   # if git is not already installed
+  ```
+
+> **Why PowerShell 7 on macOS?** The server relies on .NET's `System.Net.HttpListener`,
+> whose cross-platform implementation ships with PowerShell 7+. The legacy Windows
+> PowerShell 5.1 is Windows-only and cannot run here.
 
 ## Usage
 
+### Windows
 ```powershell
 .\server.ps1
 ```
 
-This starts the server on `http://localhost:8080` and opens it in your default browser.
-
-To use a different port:
-
-```powershell
-.\server.ps1 -Port 3000
+### macOS / Linux
+Use the bundled launcher — it verifies dependencies and wires up the file/URL
+opener for macOS automatically:
+```bash
+./server.sh
 ```
 
+To use a different port on any platform:
+```powershell
+# Windows
+.\server.ps1 -Port 3000
+```
+```bash
+# macOS / Linux
+./server.sh -Port 3000
+```
+
+This starts the server on `http://localhost:8080` and opens it in your default browser.
+
 Press **Ctrl+C** in the terminal to stop the server.
+
+## How the macOS support works
+
+The PowerShell server is platform-aware and left untouched. The `server.sh`
+launcher:
+1. Checks that `pwsh` and `git` are installed (with Homebrew hints if not).
+2. On macOS, prepends a local `bin/` directory to `PATH` containing an
+   `xdg-open` shim that forwards to the native macOS `open`. The server calls
+   `xdg-open` on non-Windows systems; this shim makes those calls succeed on
+   macOS without modifying `server.ps1`.
+3. Launches `server.ps1` with `pwsh`.
 
 ## How It Works
 
@@ -48,3 +87,11 @@ Press **Ctrl+C** in the terminal to stop the server.
   - `POST /api/fetch?path=<repo>` — runs git fetch
   - `POST /api/pull?path=<repo>` — runs git pull
   - `POST /api/open?path=<repo>` — opens folder in file manager
+
+## Project layout
+
+| File            | Purpose                                                        |
+|-----------------|----------------------------------------------------------------|
+| `server.ps1`    | The dashboard server (single-file PowerShell).                |
+| `server.sh`     | macOS/Linux launcher; runs `server.ps1` via `pwsh`.           |
+| `bin/xdg-open`  | macOS shim mapping `xdg-open` to the native `open` command.   |

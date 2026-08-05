@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#
+# macOS shim used by server.sh.
+#
+# The bundled server.ps1 invokes `xdg-open` on non-Windows platforms to open
+# URLs and folders. macOS does not ship xdg-open; the native equivalent is
+# `open`. This shim forwards every call to `open` so server.ps1 works
+# unchanged on macOS.
+#
+# It is intentionally only used on Darwin: server.sh prepends this directory
+# to PATH solely when running on macOS, so Linux distributions keep using
+# their real xdg-open.
+
+exec open "$@"
