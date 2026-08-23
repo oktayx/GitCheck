@@ -98,6 +98,9 @@ body{font-family:Segoe UI,Tahoma,Geneva,Verdana,sans-serif;background:#0d1117;co
 table{width:100%;border-collapse:collapse;background:#161b22;border:1px solid #30363d;border-radius:8px;overflow:hidden}
 thead{background:#1c2128}
 th{text-align:left;padding:12px 16px;font-size:12px;font-weight:600;color:#8b949e;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid #30363d}
+th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
+th.sortable:hover{color:#c9d1d9}
+.sort-indicator{color:#58a6ff;margin-left:4px;font-size:11px}
 td{padding:10px 16px;border-bottom:1px solid #21262d;font-size:14px;vertical-align:middle;color:#c9d1d9}
 tr:last-child td{border-bottom:none}
 tr:hover{background:#1c2128}
@@ -165,10 +168,10 @@ tr:hover{background:#1c2128}
     <table>
       <thead>
         <tr>
-          <th>Name</th>
+          <th class="sortable" data-sort="name" onclick="setSort('name')">Name<span class="sort-indicator"></span></th>
           <th>Branch</th>
-          <th>Remote</th>
-          <th>Status</th>
+          <th class="sortable" data-sort="remote" onclick="setSort('remote')">Remote<span class="sort-indicator"></span></th>
+          <th class="sortable" data-sort="status" onclick="setSort('status')">Status<span class="sort-indicator"></span></th>
           <th>Actions</th>
         </tr>
       </thead>
@@ -191,6 +194,8 @@ tr:hover{background:#1c2128}
 <script>
 let repos = [];
 let filters = { repo: 'all', status: 'all', remote: 'all' };
+let sortKey = 'name';
+let sortDir = 'asc';
 
 function setFilter(group, value) {
   filters[group] = value;
@@ -215,6 +220,44 @@ function getFilteredRepos() {
       if (filters.remote === 'none' && hasRemote) return false;
     }
     return true;
+  });
+}
+
+function setSort(key) {
+  if (sortKey === key) {
+    sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+  } else {
+    sortKey = key;
+    sortDir = 'asc';
+  }
+  renderTable();
+}
+
+function updateSortIndicators() {
+  document.querySelectorAll('th.sortable').forEach(th => {
+    const ind = th.querySelector('.sort-indicator');
+    if (!ind) return;
+    ind.textContent = th.dataset.sort === sortKey ? (sortDir === 'asc' ? '\u2191' : '\u2193') : '';
+  });
+}
+
+function statusRank(r) {
+  if (!r.isGitRepo) return 2;
+  return r.isDirty ? 0 : 1;
+}
+
+function remoteRank(r) {
+  if (!r.isGitRepo) return 2;
+  return (r.remotes && Object.keys(r.remotes).length > 0) ? 0 : 1;
+}
+
+function getSortedRepos(list) {
+  return list.slice().sort((a, b) => {
+    let cmp = 0;
+    if (sortKey === 'status') cmp = statusRank(a) - statusRank(b);
+    if (cmp === 0 && sortKey === 'remote') cmp = remoteRank(a) - remoteRank(b);
+    if (cmp !== 0) return sortDir === 'asc' ? cmp : -cmp;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
   });
 }
 
@@ -270,10 +313,11 @@ function renderTable() {
   const body = document.getElementById('resultsBody');
   const filterBar = document.getElementById('filterBar');
   const filterCount = document.getElementById('filterCount');
-  const filtered = getFilteredRepos();
+  updateSortIndicators();
+  const sorted = getSortedRepos(getFilteredRepos());
   filterBar.classList.toggle('visible', repos.length > 0);
-  filterCount.textContent = filtered.length + ' / ' + repos.length + ' shown';
-  if (filtered.length === 0 && repos.length > 0) {
+  filterCount.textContent = sorted.length + ' / ' + repos.length + ' shown';
+  if (sorted.length === 0 && repos.length > 0) {
     empty.style.display = 'none';
     area.style.display = 'block';
     body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#8b949e;padding:40px">No repositories match the current filters</td></tr>';
@@ -286,7 +330,7 @@ function renderTable() {
   }
   empty.style.display = 'none';
   area.style.display = 'block';
-  body.innerHTML = filtered.map(r => {
+  body.innerHTML = sorted.map(r => {
     let statusBadge = '<span class="badge badge-nongit">Not a repo</span>';
     if (r.isGitRepo) {
       statusBadge = r.isDirty
