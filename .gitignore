@@ -1,1 +1,4 @@
 git-test/
+
+# Kilo Code agent state (local tooling, not part of the project)
+.kilo/
