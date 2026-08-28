@@ -111,6 +111,16 @@ tr:hover{background:#1c2128}
 .actions{display:flex;gap:6px;flex-wrap:wrap}
 .remote-link{color:#58a6ff;text-decoration:none;font-size:13px}
 .remote-link:hover{text-decoration:underline}
+.folder-link{color:#58a6ff;text-decoration:none;cursor:pointer}
+.folder-link:hover{text-decoration:underline}
+.folder-link .folder-icon{margin-right:4px}
+.crumbs{padding:8px 24px;background:#161b22;border-bottom:1px solid #30363d;display:none;align-items:center;gap:2px;flex-wrap:wrap;font-size:13px}
+.crumbs.visible{display:flex}
+.crumbs .crumb{color:#58a6ff;cursor:pointer;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.crumbs .crumb:hover{background:#21262d;text-decoration:underline}
+.crumbs .crumb.current{color:#c9d1d9;cursor:default;font-weight:600}
+.crumbs .crumb.current:hover{background:transparent;text-decoration:none}
+.crumbs .sep{color:#8b949e}
 .spinner{display:inline-block;width:16px;height:16px;border:2px solid #30363d;border-top-color:#58a6ff;border-radius:50%;animation:spin .6s linear infinite;vertical-align:middle;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .status-bar{padding:8px 24px;background:#1c2128;border-bottom:1px solid #30363d;font-size:13px;color:#8b949e;display:none}
@@ -137,6 +147,7 @@ tr:hover{background:#1c2128}
     <button class="btn btn-primary" id="scanBtn" onclick="scan()">Scan</button>
   </div>
 </div>
+<div class="crumbs" id="crumbs"></div>
 <div class="status-bar" id="statusBar"></div>
 <div class="filter-bar" id="filterBar">
   <div class="filter-group">
@@ -196,6 +207,8 @@ let repos = [];
 let filters = { repo: 'all', status: 'all', remote: 'all' };
 let sortKey = 'name';
 let sortDir = 'asc';
+let currentPath = '';
+let hasScanned = false;
 
 function setFilter(group, value) {
   filters[group] = value;
@@ -301,7 +314,10 @@ async function scan() {
   showStatus('Scanning ' + path + '...');
   try {
     repos = await api('/api/scan', 'GET', path);
+    currentPath = path;
+    hasScanned = true;
     renderTable();
+    renderCrumbs();
     hideStatus();
     showToast('Found ' + repos.filter(r => r.isGitRepo).length + ' git repos', 'success');
   } catch (e) {
@@ -310,6 +326,37 @@ async function scan() {
   }
   btn.disabled = false;
   btn.textContent = 'Scan';
+}
+
+function drillDown(path) {
+  document.getElementById('pathInput').value = path;
+  scan();
+}
+
+function pathSegments(p) {
+  const parts = p.split(/[\\/]+/).filter(s => s.length > 0);
+  const segs = [];
+  if (p.startsWith('/') || p.startsWith('\\')) segs.push({ name: '/', path: '/' });
+  let acc = '';
+  parts.forEach(part => {
+    acc = acc ? acc + '/' + part : (part.endsWith(':') ? part : '/' + part);
+    segs.push({ name: part, path: acc });
+  });
+  return segs;
+}
+
+function renderCrumbs() {
+  const bar = document.getElementById('crumbs');
+  if (!currentPath) { bar.classList.remove('visible'); return; }
+  const segs = pathSegments(currentPath);
+  bar.innerHTML = segs.map((s, i) => {
+    const last = i === segs.length - 1;
+    const crumb = last
+      ? '<span class="crumb current" title="' + escHtml(s.path) + '">' + escHtml(s.name) + '</span>'
+      : '<span class="crumb" title="' + escHtml(s.path) + '" onclick="drillDown(\'' + escJs(s.path) + '\')">' + escHtml(s.name) + '</span>';
+    return (i > 0 ? '<span class="sep">/</span>' : '') + crumb;
+  }).join('');
+  bar.classList.add('visible');
 }
 
 function renderTable() {
@@ -331,6 +378,9 @@ function renderTable() {
   if (repos.length === 0) {
     empty.style.display = 'block';
     area.style.display = 'none';
+    empty.innerHTML = hasScanned
+      ? '<div class="icon">&#128193;</div><p>No subfolders found in ' + escHtml(currentPath) + '</p><p style="font-size:13px;color:#8b949e">Use the breadcrumb trail above to go back up</p>'
+      : '<div class="icon">&#128193;</div><p>Enter a folder path above and click Scan</p><p style="font-size:13px;color:#8b949e">Scans all subdirectories for git repositories</p>';
     return;
   }
   empty.style.display = 'none';
@@ -352,7 +402,7 @@ function renderTable() {
       '<button class="btn btn-secondary btn-sm" onclick="doPull(\'' + escJs(r.path) + '\', this)">Pull</button>',
       '<button class="btn btn-secondary btn-sm" onclick="showDetail(\'' + escJs(r.path) + '\', \'' + escJs(r.name) + '\')">Detail</button>'
     ].join('') : '';
-    return '<tr><td><strong>' + escHtml(r.name) + '</strong></td><td>' + escHtml(r.branch || '-') + '</td><td>' + remoteHtml + '</td><td>' + statusBadge + '</td><td><div class="actions">' + actionsHtml + '</div></td></tr>';
+    return '<tr><td><a class="folder-link" href="javascript:void(0)" title="Scan this folder" onclick="drillDown(\'' + escJs(r.path) + '\')"><span class="folder-icon">&#128193;</span><strong>' + escHtml(r.name) + '</strong></a></td><td>' + escHtml(r.branch || '-') + '</td><td>' + remoteHtml + '</td><td>' + statusBadge + '</td><td><div class="actions">' + actionsHtml + '</div></td></tr>';
   }).join('');
 }
 
