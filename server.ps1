@@ -7,7 +7,7 @@ $prefix = "$baseUrl/"
 
 function Send-JsonResponse {
     param($Context, $Object, [int]$StatusCode = 200)
-    $json = $Object | ConvertTo-Json -Depth 5 -Compress
+    $json = ConvertTo-Json -InputObject $Object -Depth 5 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
     $Context.Response.StatusCode = $StatusCode
     $Context.Response.ContentType = "application/json; charset=utf-8"
@@ -281,7 +281,12 @@ function hideStatus() {
 async function api(endpoint, method, path) {
   const url = endpoint + '?path=' + encodeURIComponent(path);
   const opts = { method };
-  const res = await fetch(url, opts);
+  let res;
+  try {
+    res = await fetch(url, opts);
+  } catch (e) {
+    throw new Error('Cannot reach the Git Check server - is it still running? Start it with ./server.sh');
+  }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
@@ -408,20 +413,25 @@ function Get-ScanResults {
         throw "Path does not exist: $TopPath"
     }
 
-    $items = Get-ChildItem -LiteralPath $TopPath -Directory -ErrorAction SilentlyContinue
-    if (-not $items) {
+    $topItem = Get-Item -LiteralPath $TopPath
+    if (-not $topItem.PSIsContainer) {
+        throw "Path is not a folder: $TopPath"
+    }
+
+    $items = @(Get-ChildItem -LiteralPath $topItem.FullName -Directory -ErrorAction SilentlyContinue)
+    if ($items.Count -eq 0) {
         return @()
     }
 
     $results = @()
     foreach ($dir in $items) {
         $entry = @{
-            name     = $dir.Name
-            path     = $dir.FullName
+            name      = $dir.Name
+            path      = $dir.FullName
             isGitRepo = $false
-            remotes  = @{}
-            isDirty  = $false
-            branch   = ""
+            remotes   = @{}
+            isDirty   = $false
+            branch    = ""
         }
 
         $gitDir = Join-Path $dir.FullName ".git"
@@ -490,7 +500,7 @@ try {
                         continue
                     }
                     try {
-                        $results = Get-ScanResults $path
+                        $results = @(Get-ScanResults $path)
                         Send-JsonResponse $context $results
                     }
                     catch {
