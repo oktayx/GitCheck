@@ -41,7 +41,7 @@ function Get-QueryParameter {
 }
 
 function Invoke-GitCommand {
-    param([string]$RepoPath, [string]$Arguments)
+    param([string]$RepoPath, [string]$Arguments, [int]$TimeoutMs = 120000)
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = "git"
@@ -51,14 +51,146 @@ function Invoke-GitCommand {
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $proc = [System.Diagnostics.Process]::Start($psi)
-        $stdout = $proc.StandardOutput.ReadToEnd()
-        $stderr = $proc.StandardError.ReadToEnd()
-        $proc.WaitForExit()
-        return @{ exitCode = $proc.ExitCode; stdout = $stdout; stderr = $stderr }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutMs)) {
+            $proc.Kill()
+            $proc.WaitForExit()
+            return @{ exitCode = -124; stdout = $outTask.Result; stderr = $errTask.Result; timedOut = $true }
+        }
+        return @{ exitCode = $proc.ExitCode; stdout = $outTask.Result; stderr = $errTask.Result; timedOut = $false }
     }
     catch {
-        return @{ exitCode = -1; stdout = ""; stderr = $_.Exception.Message }
+        return @{ exitCode = -1; stdout = ""; stderr = $_.Exception.Message; timedOut = $false }
     }
+}
+
+function Get-RepoGitDir {
+    param([string]$RepoPath)
+    try {
+        $gitPath = Join-Path $RepoPath ".git"
+        if (-not (Test-Path -LiteralPath $gitPath)) { return $null }
+        $gitItem = Get-Item -LiteralPath $gitPath -Force
+        if ($gitItem.PSIsContainer) { return $gitItem.FullName }
+        $firstLine = Get-Content -LiteralPath $gitPath -TotalCount 1
+        if ($firstLine -notmatch "gitdir:\s*(.+)") { return $null }
+        $gitDir = $Matches[1].Trim()
+        if (-not [System.IO.Path]::IsPathRooted($gitDir)) { $gitDir = Join-Path $RepoPath $gitDir }
+        return $gitDir
+    }
+    catch { return $null }
+}
+
+function Get-RepoCommonDir {
+    param([string]$GitDir)
+    $commonFile = Join-Path $GitDir "commondir"
+    if (Test-Path -LiteralPath $commonFile) {
+        $common = (Get-Content -LiteralPath $commonFile -TotalCount 1).Trim()
+        if (-not [System.IO.Path]::IsPathRooted($common)) { $common = Join-Path $GitDir $common }
+        return $common
+    }
+    return $GitDir
+}
+
+function Read-RemotesFromGitConfig {
+    param([string]$ConfigPath)
+    try {
+        $remotes = @{}
+        $current = $null
+        foreach ($line in [System.IO.File]::ReadAllLines($ConfigPath)) {
+            if ($line -match '^\s*\[remote\s+"([^"]+)"\]') { $current = $Matches[1]; continue }
+            if ($line -match '^\s*\[') { $current = $null; continue }
+            if ($current -and -not $remotes.ContainsKey($current) -and $line -match '^\s*url\s*=\s*(.+?)\s*$') {
+                $remotes[$current] = $Matches[1]
+            }
+        }
+        return $remotes
+    }
+    catch { return $null }
+}
+
+function Get-RepoRemotes {
+    param([string]$RepoPath, [string]$GitDir)
+    $configPath = Join-Path (Get-RepoCommonDir $GitDir) "config"
+    if (Test-Path -LiteralPath $configPath) {
+        $remotes = Read-RemotesFromGitConfig $configPath
+        if ($null -ne $remotes) { return $remotes }
+    }
+    $remoteResult = Invoke-GitCommand $RepoPath "remote -v"
+    if ($remoteResult.exitCode -eq 0 -and $remoteResult.stdout) {
+        $remotes = @{}
+        foreach ($line in $remoteResult.stdout -split "`n") {
+            if ($line -match "^(\S+)\s+(\S+)\s+\(fetch\)") {
+                $remotes[$Matches[1]] = $Matches[2]
+            }
+        }
+        return $remotes
+    }
+    return @{}
+}
+
+function Get-RepoBranch {
+    param([string]$RepoPath, [string]$GitDir)
+    $headPath = Join-Path $GitDir "HEAD"
+    if (-not (Test-Path -LiteralPath $headPath)) {
+        $headPath = Join-Path (Get-RepoCommonDir $GitDir) "HEAD"
+    }
+    if (Test-Path -LiteralPath $headPath) {
+        try {
+            $head = [System.IO.File]::ReadAllText($headPath).Trim()
+            if ($head -match "^ref:\s*refs/heads/(.+)$") { return $Matches[1].Trim() }
+            if ($head -match "^[0-9a-f]{7,40}$") { return "(detached)" }
+        }
+        catch { }
+    }
+    $branchResult = Invoke-GitCommand $RepoPath "rev-parse --abbrev-ref HEAD"
+    if ($branchResult.exitCode -eq 0) { return $branchResult.stdout.Trim() }
+    return ""
+}
+
+function Get-RepoDirtyStatus {
+    param([string]$RepoPath, [int]$TimeoutMs = 10000)
+    $statusResult = Invoke-GitCommand $RepoPath "--no-optional-locks status --porcelain" $TimeoutMs
+    if ($statusResult.timedOut) {
+        Write-Host ("[dirty] {0}: git status timed out after {1}s" -f (Split-Path $RepoPath -Leaf), [int]($TimeoutMs / 1000)) -ForegroundColor Yellow
+        return @{ isDirty = $false; statusKnown = $false }
+    }
+    if ($statusResult.exitCode -ne 0) {
+        Write-Host ("[dirty] {0}: git status failed (exit {1}): {2}" -f (Split-Path $RepoPath -Leaf), $statusResult.exitCode, $statusResult.stderr.Trim()) -ForegroundColor Yellow
+        return @{ isDirty = $false; statusKnown = $false }
+    }
+    if ($statusResult.stdout -and $statusResult.stdout.Trim()) {
+        return @{ isDirty = $true; statusKnown = $true }
+    }
+    return @{ isDirty = $false; statusKnown = $true }
+}
+
+function Invoke-Timed {
+    param([string]$Key, [hashtable]$Timers, [scriptblock]$Block)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $result = & $Block
+    $sw.Stop()
+    $Timers[$Key] += $sw.Elapsed.TotalMilliseconds
+    return $result
+}
+
+$script:dirtyCache = @{}
+$script:dirtyCacheTtlSec = 300
+
+function Get-CachedDirtyStatus {
+    param([string]$RepoPath)
+    $hit = $script:dirtyCache[$RepoPath]
+    if ($null -eq $hit) { return $null }
+    if (((Get-Date) - $hit.at).TotalSeconds -gt $script:dirtyCacheTtlSec) {
+        $script:dirtyCache.Remove($RepoPath)
+        return $null
+    }
+    return @{ isDirty = $hit.isDirty; statusKnown = $true }
+}
+
+function Set-CachedDirtyStatus {
+    param([string]$RepoPath, [bool]$IsDirty)
+    $script:dirtyCache[$RepoPath] = @{ isDirty = $IsDirty; at = Get-Date }
 }
 
 $script:htmlContent = @'
@@ -108,6 +240,8 @@ tr:hover{background:#1c2128}
 .badge-clean{background:#0d2818;color:#3fb950;border:1px solid #238636}
 .badge-dirty{background:#3d1e08;color:#d29922;border:1px solid #9e6a03}
 .badge-nongit{background:#21262d;color:#8b949e;border:1px solid #30363d}
+.badge-unknown{background:#2b2410;color:#d29922;border:1px dashed #9e6a03}
+.checking{color:#8b949e;font-size:12px;vertical-align:middle}
 .actions{display:flex;gap:6px;flex-wrap:wrap}
 .remote-link{color:#58a6ff;text-decoration:none;font-size:13px}
 .remote-link:hover{text-decoration:underline}
@@ -222,7 +356,7 @@ function getFilteredRepos() {
   return repos.filter(r => {
     if (filters.repo === 'only' && !r.isGitRepo) return false;
     if (filters.status !== 'all') {
-      if (!r.isGitRepo) return false;
+      if (!r.isGitRepo || !r.statusKnown) return false;
       if (filters.status === 'clean' && r.isDirty) return false;
       if (filters.status === 'dirty' && !r.isDirty) return false;
     }
@@ -255,7 +389,8 @@ function updateSortIndicators() {
 }
 
 function statusRank(r) {
-  if (!r.isGitRepo) return 2;
+  if (!r.isGitRepo) return 3;
+  if (!r.statusKnown) return 2;
   return r.isDirty ? 0 : 1;
 }
 
@@ -318,14 +453,71 @@ async function scan() {
     hasScanned = true;
     renderTable();
     renderCrumbs();
-    hideStatus();
     showToast('Found ' + repos.filter(r => r.isGitRepo).length + ' git repos', 'success');
+    startDirtyChecks();
   } catch (e) {
     hideStatus();
     showToast(e.message, 'error');
   }
   btn.disabled = false;
   btn.textContent = 'Scan';
+}
+
+let dirtyCtrl = null;
+
+async function startDirtyChecks() {
+  if (dirtyCtrl) dirtyCtrl.abort();
+  dirtyCtrl = new AbortController();
+  const ctrl = dirtyCtrl;
+  const pending = repos.filter(r => r.isGitRepo && !r.statusChecked && !r.statusKnown);
+  const total = pending.length;
+  if (total === 0) { hideStatus(); return; }
+  showStatus('Checking git status 0/' + total + ' repos...');
+  let done = 0;
+  let next = 0;
+  async function worker() {
+    while (next < pending.length && !ctrl.signal.aborted) {
+      const r = pending[next++];
+      try {
+        const res = await fetch('/api/dirty?path=' + encodeURIComponent(r.path), { signal: ctrl.signal });
+        const data = await res.json();
+        if (!ctrl.signal.aborted && res.ok && !data.error) {
+          r.isDirty = !!data.isDirty;
+          r.statusKnown = !!data.statusKnown;
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+      r.statusChecked = true;
+      done++;
+      if (!ctrl.signal.aborted) {
+        document.getElementById('statusBar').innerHTML = '<span class="spinner"></span> Checking git status ' + done + '/' + total + ' repos...';
+        renderTable();
+      }
+    }
+  }
+  const workers = [];
+  for (let i = 0; i < Math.min(6, total); i++) workers.push(worker());
+  await Promise.all(workers);
+  if (!ctrl.signal.aborted) hideStatus();
+}
+
+async function recheckRepo(path) {
+  const r = repos.find(x => x.path === path);
+  if (!r) return;
+  r.statusChecked = false;
+  r.statusKnown = false;
+  renderTable();
+  try {
+    const res = await fetch('/api/dirty?path=' + encodeURIComponent(path));
+    const data = await res.json();
+    if (res.ok && !data.error) {
+      r.isDirty = !!data.isDirty;
+      r.statusKnown = !!data.statusKnown;
+    }
+  } catch (e) { }
+  r.statusChecked = true;
+  renderTable();
 }
 
 function drillDown(path) {
@@ -388,9 +580,15 @@ function renderTable() {
   body.innerHTML = sorted.map(r => {
     let statusBadge = '<span class="badge badge-nongit">Not a repo</span>';
     if (r.isGitRepo) {
-      statusBadge = r.isDirty
-        ? '<span class="badge badge-dirty">Dirty</span>'
-        : '<span class="badge badge-clean">Clean</span>';
+      if (!r.statusChecked && !r.statusKnown) {
+        statusBadge = '<span class="spinner"></span><span class="checking">Checking...</span>';
+      } else if (!r.statusKnown) {
+        statusBadge = '<span class="badge badge-unknown" style="cursor:pointer" title="git status failed or timed out - click to retry" onclick="recheckRepo(\'' + escJs(r.path) + '\')">Unknown</span>';
+      } else if (r.isDirty) {
+        statusBadge = '<span class="badge badge-dirty">Dirty</span>';
+      } else {
+        statusBadge = '<span class="badge badge-clean">Clean</span>';
+      }
     }
     const remoteHtml = Object.entries(r.remotes || {}).map(([k, v]) => {
       const short = v.replace(/\.git$/, '').replace(/^https?:\/\/[^/]+\//, '').replace(/^[^:]+:/, '');
@@ -468,49 +666,65 @@ function Get-ScanResults {
         throw "Path is not a folder: $TopPath"
     }
 
+    $swTotal = [System.Diagnostics.Stopwatch]::StartNew()
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $items = @(Get-ChildItem -LiteralPath $topItem.FullName -Directory -ErrorAction SilentlyContinue)
+    $sw.Stop()
+    $listMs = $sw.Elapsed.TotalMilliseconds
     if ($items.Count -eq 0) {
         return @()
     }
 
-    $results = @()
+    $phaseMs = @{ remote = 0.0; branch = 0.0 }
+    $repoTimings = New-Object System.Collections.Generic.List[object]
+    $results = New-Object System.Collections.Generic.List[object]
+    $gitCount = 0
+    $i = 0
+    $showProgress = $items.Count -gt 15
+
     foreach ($dir in $items) {
+        $i++
+        $repoSw = [System.Diagnostics.Stopwatch]::StartNew()
         $entry = @{
-            name      = $dir.Name
-            path      = $dir.FullName
-            isGitRepo = $false
-            remotes   = @{}
-            isDirty   = $false
-            branch    = ""
+            name        = $dir.Name
+            path        = $dir.FullName
+            isGitRepo   = $false
+            remotes     = @{}
+            isDirty     = $false
+            statusKnown = $true
+            branch      = ""
         }
 
-        $gitDir = Join-Path $dir.FullName ".git"
-        if (Test-Path -LiteralPath $gitDir) {
+        $gitDir = Get-RepoGitDir $dir.FullName
+        if ($null -ne $gitDir) {
             $entry.isGitRepo = $true
-
-            $remoteResult = Invoke-GitCommand $dir.FullName "remote -v"
-            if ($remoteResult.exitCode -eq 0 -and $remoteResult.stdout) {
-                $remotes = @{}
-                foreach ($line in $remoteResult.stdout -split "`n") {
-                    if ($line -match "^(\S+)\s+(\S+)\s+\(fetch\)") {
-                        $remotes[$Matches[1]] = $Matches[2]
-                    }
-                }
-                $entry.remotes = $remotes
-            }
-
-            $branchResult = Invoke-GitCommand $dir.FullName "rev-parse --abbrev-ref HEAD"
-            if ($branchResult.exitCode -eq 0) {
-                $entry.branch = $branchResult.stdout.Trim()
-            }
-
-            $statusResult = Invoke-GitCommand $dir.FullName "status --porcelain"
-            if ($statusResult.stdout -and $statusResult.stdout.Trim()) {
-                $entry.isDirty = $true
+            $entry.statusKnown = $false
+            $gitCount++
+            $entry.remotes = Invoke-Timed "remote" $phaseMs { Get-RepoRemotes $dir.FullName $gitDir }
+            $entry.branch = Invoke-Timed "branch" $phaseMs { Get-RepoBranch $dir.FullName $gitDir }
+            $cached = Get-CachedDirtyStatus $dir.FullName
+            if ($null -ne $cached) {
+                $entry.isDirty = $cached.isDirty
+                $entry.statusKnown = $true
             }
         }
 
-        $results += $entry
+        $repoSw.Stop()
+        [void]$results.Add($entry)
+        if ($entry.isGitRepo) {
+            $repoTimings.Add(@{ name = $dir.Name; ms = $repoSw.Elapsed.TotalMilliseconds })
+        }
+        if ($showProgress -and ($i % 10 -eq 0)) {
+            Write-Host ("[scan] {0}/{1} folders, {2} repos, {3:N1}s elapsed" -f $i, $items.Count, $gitCount, $swTotal.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        }
+    }
+
+    $swTotal.Stop()
+    Write-Host ("[scan] {0}: {1} folders, {2} git repos in {3:N1}s (list {4:N0}ms, remotes {5:N0}ms, branch {6:N0}ms)" -f $topItem.FullName, $items.Count, $gitCount, $swTotal.Elapsed.TotalSeconds, $listMs, $phaseMs["remote"], $phaseMs["branch"])
+    $slowest = @($repoTimings | Sort-Object { $_.ms } -Descending | Select-Object -First 5 | Where-Object { $_.ms -gt 500 })
+    if ($slowest.Count -gt 0) {
+        $parts = $slowest | ForEach-Object { "{0} ({1:N1}s)" -f $_.name, ($_.ms / 1000) }
+        Write-Host ("[scan] slowest repos: " + ($parts -join ", ")) -ForegroundColor Yellow
     }
 
     return $results
@@ -558,16 +772,37 @@ try {
                     }
                 }
 
+                "/api/dirty" {
+                    $path = Get-QueryParameter $context "path"
+                    if (-not $path) {
+                        Send-Error $context "Missing 'path' query parameter"
+                        continue
+                    }
+                    $cached = Get-CachedDirtyStatus $path
+                    if ($null -ne $cached) {
+                        Send-JsonResponse $context $cached
+                        continue
+                    }
+                    $dirty = Get-RepoDirtyStatus $path
+                    if ($dirty.statusKnown) {
+                        Set-CachedDirtyStatus $path ([bool]$dirty.isDirty)
+                    }
+                    Send-JsonResponse $context $dirty
+                }
+
                 "/api/status" {
                     $path = Get-QueryParameter $context "path"
                     if (-not $path) {
                         Send-Error $context "Missing 'path' query parameter"
                         continue
                     }
-                    $result = Invoke-GitCommand $path "status"
+                    $result = Invoke-GitCommand $path "--no-optional-locks status" 60000
                     $fullOutput = $result.stdout
                     if ($result.stderr) {
                         $fullOutput += "`n" + $result.stderr
+                    }
+                    if ($result.timedOut) {
+                        $fullOutput += "`n(git status timed out after 60s - partial output)"
                     }
                     Send-JsonResponse $context @{ output = $fullOutput.Trim(); exitCode = $result.exitCode }
                 }
@@ -590,6 +825,9 @@ try {
                         continue
                     }
                     $result = Invoke-GitCommand $path "pull"
+                    if ($result.exitCode -eq 0) {
+                        $script:dirtyCache.Remove($path)
+                    }
                     $msg = if ($result.exitCode -eq 0) { $result.stdout.Trim() } else { "Pull failed: " + $result.stderr.Trim() }
                     Send-JsonResponse $context @{ message = $msg; exitCode = $result.exitCode }
                 }

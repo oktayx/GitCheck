@@ -1,5 +1,7 @@
 # Git Check Dashboard
 
+**Version:** 2.0.0
+
 A lightweight single-file web app that scans a folder for git repositories and displays their status in a browser dashboard. Built with pure PowerShell and vanilla HTML/CSS/JS — no dependencies required.
 
 ![Git Check Dashboard](dashboard.png)
@@ -7,8 +9,14 @@ A lightweight single-file web app that scans a folder for git repositories and d
 ## Features
 
 - Scan any top-level folder for git repositories (1 level deep; lists immediate subfolders only)
+- Fast folder scan: branch and remotes are read directly from `.git` files without spawning git processes
 - Click a listed folder name to drill into it and scan its subdirectories; a breadcrumb trail lets you jump back to any parent folder
 - View branch name, remote URL, and dirty/clean status for each repo
+  - The folder list appears instantly; clean/dirty status is then checked per repo in the
+    background (each row shows a "Checking..." indicator). Repos where `git status`
+    takes too long (10s timeout) show an "Unknown" badge — click it to retry
+  - Status results are cached server-side for 5 minutes (invalidated after a pull),
+    so re-scans are fast
 - Actions per repo: Open in file manager, Git Fetch, Git Pull, View detailed status
 - Filter bar to quickly narrow down results:
   - **Repo** — show all folders or git repos only
@@ -84,6 +92,7 @@ launcher:
 - **API routes**:
   - `GET /` — serves the dashboard UI
   - `GET /api/scan?path=<folder>` — scans subdirectories for git repos
+  - `GET /api/dirty?path=<repo>` — returns clean/dirty status for one repo (10s timeout)
   - `GET /api/status?path=<repo>` — returns detailed git status
   - `POST /api/fetch?path=<repo>` — runs git fetch
   - `POST /api/pull?path=<repo>` — runs git pull
