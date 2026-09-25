@@ -1,6 +1,6 @@
 # Git Check Dashboard
 
-**Version:** 2.0.0
+**Version:** 2.1.0
 
 A lightweight single-file web app that scans a folder for git repositories and displays their status in a browser dashboard. Built with pure PowerShell and vanilla HTML/CSS/JS — no dependencies required.
 
@@ -17,7 +17,12 @@ A lightweight single-file web app that scans a folder for git repositories and d
     takes too long (10s timeout) show an "Unknown" badge — click it to retry
   - Status results are cached server-side for 5 minutes (invalidated after a pull),
     so re-scans are fast
-- Actions per repo: Open in file manager, Git Fetch, Git Pull, View detailed status
+- Actions per repo: Open in file manager, Git Fetch, Git Pull, View detailed status, view README (when present)
+- README viewer: repos that contain a `readme.md` (any letter case) get a **README** button that
+  renders the file as styled markdown in a modal dialog — headings, lists, tables, fenced code
+  blocks, blockquotes, and inline formatting, rendered by an embedded dependency-free renderer.
+  All content is HTML-escaped (no raw HTML pass-through); images are stripped to alt text and
+  links are limited to `http:`/`https:`/`mailto:`
 - Filter bar to quickly narrow down results:
   - **Repo** — show all folders or git repos only
   - **Status** — filter by clean / dirty working tree
@@ -94,6 +99,7 @@ launcher:
   - `GET /api/scan?path=<folder>` — scans subdirectories for git repos
   - `GET /api/dirty?path=<repo>` — returns clean/dirty status for one repo (10s timeout)
   - `GET /api/status?path=<repo>` — returns detailed git status
+  - `GET /api/readme?path=<repo>` — returns the repo's `readme.md` (any capitalization) as `{ name, content }`; 404 if absent, error if larger than 1 MB
   - `POST /api/fetch?path=<repo>` — runs git fetch
   - `POST /api/pull?path=<repo>` — runs git pull
   - `POST /api/open?path=<repo>` — opens folder in file manager

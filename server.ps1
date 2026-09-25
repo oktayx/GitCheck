@@ -165,6 +165,19 @@ function Get-RepoDirtyStatus {
     return @{ isDirty = $false; statusKnown = $true }
 }
 
+function Get-RepoReadmeFile {
+    param([string]$RepoPath)
+    try {
+        foreach ($file in [System.IO.Directory]::EnumerateFiles($RepoPath)) {
+            if ([System.IO.Path]::GetFileName($file) -ieq "readme.md") { return $file }
+        }
+        return $null
+    }
+    catch {
+        return $null
+    }
+}
+
 function Invoke-Timed {
     param([string]$Key, [hashtable]$Timers, [scriptblock]$Block)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -266,6 +279,29 @@ tr:hover{background:#1c2128}
 .modal-header h2{font-size:16px;color:#c9d1d9}
 .modal-body{padding:20px;overflow-y:auto;flex:1}
 .modal-body pre{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:12px;font-family:Cascadia Code,Consolas,monospace;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-all;color:#c9d1d9}
+.modal.wide{max-width:860px}
+.markdown-body{display:none;line-height:1.6;font-size:14px;color:#c9d1d9;word-wrap:break-word}
+.markdown-body h1{font-size:24px;color:#c9d1d9;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid #30363d}
+.markdown-body h2{font-size:20px;color:#c9d1d9;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid #30363d}
+.markdown-body h3{font-size:17px;color:#c9d1d9;margin:16px 0 8px}
+.markdown-body h4{font-size:15px;color:#c9d1d9;margin:14px 0 8px}
+.markdown-body h5{font-size:14px;color:#c9d1d9;margin:12px 0 6px}
+.markdown-body h6{font-size:13px;color:#8b949e;margin:12px 0 6px}
+.markdown-body p{margin:8px 0}
+.markdown-body code{background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:1px 5px;font-family:Cascadia Code,Consolas,monospace;font-size:12px;color:#c9d1d9}
+.markdown-body pre{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:12px;margin:10px 0;font-family:Cascadia Code,Consolas,monospace;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:#c9d1d9}
+.markdown-body pre code{background:transparent;border:none;padding:0;font-size:inherit;white-space:inherit;word-break:inherit}
+.markdown-body blockquote{border-left:4px solid #3b434b;color:#8b949e;padding:2px 14px;margin:10px 0}
+.markdown-body blockquote p{margin:6px 0}
+.markdown-body table{width:100%;border-collapse:collapse;margin:12px 0;background:#161b22;border:1px solid #30363d;border-radius:6px;overflow:hidden}
+.markdown-body th{background:#1c2128;border:1px solid #30363d;padding:6px 12px;text-align:left;font-size:12px;font-weight:600;color:#c9d1d9;text-transform:none;letter-spacing:normal}
+.markdown-body td{border:1px solid #30363d;padding:6px 12px;font-size:13px;color:#c9d1d9}
+.markdown-body a{color:#58a6ff;text-decoration:none}
+.markdown-body a:hover{text-decoration:underline}
+.markdown-body hr{border:none;border-top:1px solid #30363d;margin:16px 0}
+.markdown-body ul{list-style:disc;padding-left:26px;margin:8px 0}
+.markdown-body ol{list-style:decimal;padding-left:26px;margin:8px 0}
+.markdown-body li{margin:4px 0}
 .toast{position:fixed;bottom:24px;right:24px;padding:12px 20px;border-radius:8px;font-size:14px;z-index:2000;transform:translateY(100px);opacity:0;transition:all .3s ease}
 .toast.show{transform:translateY(0);opacity:1}
 .toast-success{background:#238636;color:#fff}
@@ -325,13 +361,14 @@ tr:hover{background:#1c2128}
   </div>
 </div>
 <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
-  <div class="modal" onclick="event.stopPropagation()">
+  <div class="modal" id="modalBox" onclick="event.stopPropagation()">
     <div class="modal-header">
       <h2 id="modalTitle">Git Status</h2>
       <button class="btn btn-secondary btn-sm" onclick="closeModal()">Close</button>
     </div>
     <div class="modal-body">
       <pre id="modalContent"></pre>
+      <div id="modalMarkdown" class="markdown-body"></div>
     </div>
   </div>
 </div>
@@ -598,7 +635,8 @@ function renderTable() {
       '<button class="btn btn-secondary btn-sm" onclick="openFolder(\'' + escJs(r.path) + '\')">Open</button>',
       '<button class="btn btn-secondary btn-sm" onclick="doFetch(\'' + escJs(r.path) + '\', this)">Fetch</button>',
       '<button class="btn btn-secondary btn-sm" onclick="doPull(\'' + escJs(r.path) + '\', this)">Pull</button>',
-      '<button class="btn btn-secondary btn-sm" onclick="showDetail(\'' + escJs(r.path) + '\', \'' + escJs(r.name) + '\')">Detail</button>'
+      '<button class="btn btn-secondary btn-sm" onclick="showDetail(\'' + escJs(r.path) + '\', \'' + escJs(r.name) + '\')">Detail</button>',
+      r.hasReadme ? '<button class="btn btn-secondary btn-sm" onclick="showReadme(\'' + escJs(r.path) + '\', \'' + escJs(r.name) + '\')">README</button>' : ''
     ].join('') : '';
     return '<tr><td><a class="folder-link" href="javascript:void(0)" title="Scan this folder" onclick="drillDown(\'' + escJs(r.path) + '\')"><span class="folder-icon">&#128193;</span><strong>' + escHtml(r.name) + '</strong></a></td><td>' + escHtml(r.branch || '-') + '</td><td>' + remoteHtml + '</td><td>' + statusBadge + '</td><td><div class="actions">' + actionsHtml + '</div></td></tr>';
   }).join('');
@@ -632,6 +670,9 @@ async function doPull(path, btn) {
 
 async function showDetail(path, name) {
   document.getElementById('modalTitle').textContent = name + ' - Git Status';
+  document.getElementById('modalContent').style.display = 'block';
+  document.getElementById('modalMarkdown').style.display = 'none';
+  document.getElementById('modalBox').classList.remove('wide');
   document.getElementById('modalContent').textContent = 'Loading...';
   document.getElementById('modalOverlay').classList.add('active');
   try {
@@ -639,6 +680,201 @@ async function showDetail(path, name) {
     document.getElementById('modalContent').textContent = r.output || '(no output)';
   } catch (e) {
     document.getElementById('modalContent').textContent = 'Error: ' + e.message;
+  }
+}
+
+async function showReadme(path, name) {
+  document.getElementById('modalTitle').textContent = name + ' - README';
+  const pre = document.getElementById('modalContent');
+  const md = document.getElementById('modalMarkdown');
+  pre.style.display = 'none';
+  md.style.display = 'block';
+  document.getElementById('modalBox').classList.add('wide');
+  md.textContent = 'Loading...';
+  document.getElementById('modalOverlay').classList.add('active');
+  try {
+    const r = await api('/api/readme', 'GET', path);
+    md.innerHTML = renderMarkdown(r.content || '');
+  } catch (e) {
+    md.textContent = 'Error: ' + e.message;
+  }
+}
+
+function escapeHtmlAll(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function mdEmphasis(s) {
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/\*([^*\s](?:[^*]*[^*\s])?)\*/g, '<em>$1</em>');
+  s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  return s;
+}
+
+function renderInline(s) {
+  const keep = [];
+  const stash = html => { keep.push(html); return '\u0002MD' + (keep.length - 1) + '\u0002'; };
+  s = s.replace(/`([^`\n]+)`/g, (m, c) => stash('<code>' + c + '</code>'));
+  s = s.replace(/!\[([^\]]*)\]\([^)\s]*\)/g, '$1');
+  s = s.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (m, txt, url) => {
+    const inner = mdEmphasis(txt);
+    if (/^(https?:|mailto:)/i.test(url)) {
+      return stash('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>');
+    }
+    return inner;
+  });
+  s = mdEmphasis(s);
+  let prev = null;
+  let guard = 0;
+  while (s !== prev && guard++ < 12) {
+    prev = s;
+    s = s.replace(/\u0002MD(\d+)\u0002/g, (m, idx) => keep[+idx] || '');
+  }
+  return s;
+}
+
+function mdSplitCells(s) {
+  let t = s.trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|')) t = t.slice(0, -1);
+  return t.split('|').map(c => c.trim());
+}
+
+function mdIsTableSeparator(s) {
+  if (s.indexOf('-') === -1 || s.indexOf('|') === -1) return false;
+  const cells = mdSplitCells(s);
+  return cells.length > 0 && cells.every(c => c === '' || /^:?-+:?$/.test(c));
+}
+
+function mdRenderTable(header, rows) {
+  let html = '<table><thead><tr>';
+  header.forEach(c => { html += '<th>' + renderInline(c) + '</th>'; });
+  html += '</tr></thead><tbody>';
+  rows.forEach(row => {
+    html += '<tr>';
+    for (let k = 0; k < header.length; k++) {
+      html += '<td>' + renderInline(row[k] === undefined ? '' : row[k]) + '</td>';
+    }
+    html += '</tr>';
+  });
+  return html + '</tbody></table>';
+}
+
+function renderBlocks(lines, depth) {
+  const out = [];
+  let para = [];
+  const flush = () => {
+    if (para.length) {
+      out.push('<p>' + renderInline(para.join('\n')) + '</p>');
+      para = [];
+    }
+  };
+  let i = 0;
+  const n = lines.length;
+  while (i < n) {
+    const line = lines[i];
+    if (/^[ \t]*$/.test(line)) { flush(); i++; continue; }
+    if (/^\u0001CB\d+\u0001$/.test(line)) { flush(); out.push(line); i++; continue; }
+    if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) { flush(); out.push('<hr>'); i++; continue; }
+    const h = line.match(/^ {0,3}(#{1,6}) +(.*?)(?:[ \t]+#+)?[ \t]*$/);
+    if (h) {
+      flush();
+      const lvl = h[1].length;
+      out.push('<h' + lvl + '>' + renderInline(h[2]) + '</h' + lvl + '>');
+      i++;
+      continue;
+    }
+    if (line.indexOf('|') !== -1 && i + 1 < n && mdIsTableSeparator(lines[i + 1])
+      && mdSplitCells(line).length === mdSplitCells(lines[i + 1]).length) {
+      flush();
+      const header = mdSplitCells(line);
+      i += 2;
+      const rows = [];
+      while (i < n && lines[i].indexOf('|') !== -1 && !/^[ \t]*$/.test(lines[i]) && !/^\u0001CB\d+\u0001$/.test(lines[i])) {
+        rows.push(mdSplitCells(lines[i]));
+        i++;
+      }
+      out.push(mdRenderTable(header, rows));
+      continue;
+    }
+    if (/^ {0,3}&gt;/.test(line)) {
+      flush();
+      const inner = [];
+      while (i < n && /^ {0,3}&gt;/.test(lines[i])) {
+        inner.push(lines[i].replace(/^ {0,3}&gt; ?/, ''));
+        i++;
+      }
+      const body = depth >= 6
+        ? '<p>' + renderInline(inner.join('\n')) + '</p>'
+        : renderBlocks(inner, depth + 1);
+      out.push('<blockquote>' + body + '</blockquote>');
+      continue;
+    }
+    const ul = line.match(/^ {0,3}[-*+] +(.*)$/);
+    if (ul) {
+      flush();
+      const items = [];
+      while (i < n) {
+        const m = lines[i].match(/^ {0,3}[-*+] +(.*)$/);
+        if (!m) break;
+        items.push(m[1]);
+        i++;
+      }
+      out.push('<ul>' + items.map(t => '<li>' + renderInline(t) + '</li>').join('') + '</ul>');
+      continue;
+    }
+    const ol = line.match(/^ {0,3}\d+\. +(.*)$/);
+    if (ol) {
+      flush();
+      const items = [];
+      while (i < n) {
+        const m = lines[i].match(/^ {0,3}\d+\. +(.*)$/);
+        if (!m) break;
+        items.push(m[1]);
+        i++;
+      }
+      out.push('<ol>' + items.map(t => '<li>' + renderInline(t) + '</li>').join('') + '</ol>');
+      continue;
+    }
+    para.push(line);
+    i++;
+  }
+  flush();
+  return out.join('\n');
+}
+
+function renderMarkdown(src) {
+  try {
+    const text = String(src == null ? '' : src).replace(/\r\n?/g, '\n');
+    const codeBlocks = [];
+    const work = [];
+    let inFence = false;
+    let fenceBuf = [];
+    text.split('\n').forEach(ln => {
+      if (/^ {0,3}```/.test(ln)) {
+        if (inFence) {
+          codeBlocks.push(fenceBuf.join('\n'));
+          work.push('\u0001CB' + (codeBlocks.length - 1) + '\u0001');
+          inFence = false;
+        } else {
+          inFence = true;
+          fenceBuf = [];
+        }
+        return;
+      }
+      if (inFence) { fenceBuf.push(ln); return; }
+      work.push(ln);
+    });
+    if (inFence) {
+      codeBlocks.push(fenceBuf.join('\n'));
+      work.push('\u0001CB' + (codeBlocks.length - 1) + '\u0001');
+    }
+    const html = renderBlocks(work.map(escapeHtmlAll), 0);
+    return html.replace(/\u0001CB(\d+)\u0001/g, (m, idx) =>
+      '<pre><code>' + escapeHtmlAll(codeBlocks[+idx] || '') + '</code></pre>');
+  } catch (e) {
+    return '<p>' + escapeHtmlAll(src) + '</p>';
   }
 }
 
@@ -693,6 +929,7 @@ function Get-ScanResults {
             isDirty     = $false
             statusKnown = $true
             branch      = ""
+            hasReadme   = $false
         }
 
         $gitDir = Get-RepoGitDir $dir.FullName
@@ -702,6 +939,8 @@ function Get-ScanResults {
             $gitCount++
             $entry.remotes = Invoke-Timed "remote" $phaseMs { Get-RepoRemotes $dir.FullName $gitDir }
             $entry.branch = Invoke-Timed "branch" $phaseMs { Get-RepoBranch $dir.FullName $gitDir }
+            $readmeFile = Get-RepoReadmeFile $dir.FullName
+            if ($null -ne $readmeFile) { $entry.hasReadme = $true }
             $cached = Get-CachedDirtyStatus $dir.FullName
             if ($null -ne $cached) {
                 $entry.isDirty = $cached.isDirty
@@ -805,6 +1044,32 @@ try {
                         $fullOutput += "`n(git status timed out after 60s - partial output)"
                     }
                     Send-JsonResponse $context @{ output = $fullOutput.Trim(); exitCode = $result.exitCode }
+                }
+
+                "/api/readme" {
+                    $path = Get-QueryParameter $context "path"
+                    if (-not $path) {
+                        Send-Error $context "Missing 'path' query parameter"
+                        continue
+                    }
+                    $readmeFile = Get-RepoReadmeFile $path
+                    if (-not $readmeFile) {
+                        Send-Error $context "No readme.md found in this repo" 404
+                        continue
+                    }
+                    $readmeItem = Get-Item -LiteralPath $readmeFile
+                    if ($readmeItem.Length -gt 1MB) {
+                        Send-Error $context "README too large to display (>1 MB)"
+                        continue
+                    }
+                    try {
+                        $readmeText = [System.IO.File]::ReadAllText($readmeFile, [System.Text.Encoding]::UTF8)
+                    }
+                    catch {
+                        Send-Error $context "Could not read readme: $($_.Exception.Message)" 500
+                        continue
+                    }
+                    Send-JsonResponse $context @{ name = [System.IO.Path]::GetFileName($readmeFile); content = $readmeText }
                 }
 
                 "/api/fetch" {
